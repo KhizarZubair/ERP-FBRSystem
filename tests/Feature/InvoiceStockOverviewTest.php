@@ -75,7 +75,7 @@ class InvoiceStockOverviewTest extends TestCase
             'movement_type' => $type, 'quantity' => $quantity, 'idempotency_key' => (string) Str::uuid(), 'notes' => 'Test movement'];
     }
 
-    public function test_invoice_crud_exact_totals_snapshots_and_no_stock_side_effect(): void
+    public function test_invoice_crud_exact_totals_snapshots_and_local_stock_allocation(): void
     {
         $payload = $this->invoicePayload();
         $created = $this->postJson($this->base('invoices'), [...$payload, 'company_id' => 999, 'total_values' => '1', 'fbr_status' => 'accepted'])->assertCreated()
@@ -83,19 +83,25 @@ class InvoiceStockOverviewTest extends TestCase
             ->assertJsonPath('data.total_values', '29.746195')->assertJsonPath('data.fbr_status', 'not_submitted')
             ->assertJsonPath('data.status', 'draft')->assertJsonPath('data.buyer_business_name', 'Original Buyer')->assertJsonCount(1, 'data.lines');
         $id = $created->json('data.id');
-        $this->assertSame(0, $this->workspace->stockMovements()->count());
+        $this->assertSame(1, $this->workspace->stockMovements()->count());
+        $this->assertSame('-2.500000', $this->workspace->stockMovements()->value('quantity'));
+        $this->getJson($this->base('invoices/lookups/items').'?price_date=2026-10-12')->assertOk()
+            ->assertJsonPath('data.0.on_hand', '-2.500000');
         $this->assertSame($this->owner->id, Invoice::findOrFail($id)->created_by);
         $this->getJson($this->base('invoices/'.$id))->assertOk()->assertJsonPath('data.lines.0.product_description', 'Original Description');
         $this->buyer->forceFill(['name' => 'Changed Buyer'])->save();
         $this->item->forceFill(['description' => 'Changed Description', 'hs_code' => '9999.0000'])->save();
         $this->workspace->forceFill(['name' => 'Changed Seller'])->save();
         $updated = $this->putJson($this->base('invoices/'.$id), [...$payload, 'version' => $created->json('data.version'), 'notes' => 'Updated',
-            'lines' => [[...$payload['lines'][0], 'id' => $created->json('data.lines.0.id')]]])->assertOk()
-            ->assertJsonPath('data.buyer_business_name', 'Original Buyer')->assertJsonPath('data.seller_business_name', 'Invoice Stock Tests')
+            'lines' => [[...$payload['lines'][0], 'quantity' => '4.000000', 'id' => $created->json('data.lines.0.id')]]])->assertOk()
+            ->assertJsonPath('data.buyer_business_name', 'Changed Buyer')->assertJsonPath('data.seller_business_name', 'Invoice Stock Tests')
             ->assertJsonPath('data.lines.0.product_description', 'Original Description')->assertJsonPath('data.lines.0.hs_code', '1006.3000');
+        $this->assertSame(1, $this->workspace->stockMovements()->count());
+        $this->assertSame('-4.000000', $this->workspace->stockMovements()->value('quantity'));
         $this->deleteJson($this->base('invoices/'.$id), ['version' => $updated->json('data.version')])->assertOk();
         $this->getJson($this->base('invoices/'.$id))->assertNotFound();
         $this->assertSame(0, $this->workspace->invoices()->count());
+        $this->assertSame(0, $this->workspace->stockMovements()->count());
     }
 
     public function test_invoice_number_sequence_and_stale_edit_delete_conflicts(): void
@@ -280,7 +286,7 @@ class InvoiceStockOverviewTest extends TestCase
         $this->assertSame($preview->json('data.total_values'), $created->json('data.total_values'));
     }
 
-    public function test_local_approval_requires_confirmation_and_locks_without_fbr_or_stock_side_effects(): void
+    public function test_local_approval_requires_confirmation_without_duplicate_stock_allocation(): void
     {
         Http::fake();
         $created = $this->postJson($this->base('invoices'), $this->invoicePayload())->assertCreated()->json('data');
@@ -295,7 +301,8 @@ class InvoiceStockOverviewTest extends TestCase
         $this->assertNotNull($invoice->approved_at);
         $this->assertNull($invoice->issued_at);
         $this->assertNull($invoice->fbr_invoice_number);
-        $this->assertSame(0, $this->workspace->stockMovements()->count());
+        $this->assertSame(1, $this->workspace->stockMovements()->count());
+        $this->assertSame('-2.500000', $this->workspace->stockMovements()->value('quantity'));
         $this->assertSame(0, $invoice->fbrSubmissions()->count());
         $this->postJson($url, ['version' => $created['version'], 'confirmed' => true])->assertConflict();
         $this->postJson($url, ['version' => $approved['version'], 'confirmed' => true])->assertUnprocessable();
@@ -312,7 +319,7 @@ class InvoiceStockOverviewTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_preview_edit_preserves_snapshots_and_rejects_stale_approval(): void
+    public function test_preview_edit_refreshes_buyer_but_preserves_item_snapshot_and_rejects_stale_approval(): void
     {
         $created = $this->postJson($this->base('invoices'), $this->invoicePayload())->assertCreated()->json('data');
         $this->buyer->forceFill(['name' => 'Changed buyer'])->save();
@@ -320,7 +327,7 @@ class InvoiceStockOverviewTest extends TestCase
         $data = [...$this->invoicePayload(), 'invoice_id' => $created['id'], 'version' => $created['version'],
             'lines' => [[...$this->invoicePayload()['lines'][0], 'id' => $created['lines'][0]['id']]]];
         $this->postJson($this->base('invoices/preview'), $data)->assertOk()
-            ->assertJsonPath('data.buyer_business_name', 'Original Buyer')->assertJsonPath('data.lines.0.product_description', 'Original Description');
+            ->assertJsonPath('data.buyer_business_name', 'Changed buyer')->assertJsonPath('data.lines.0.product_description', 'Original Description');
         $this->putJson($this->base('invoices/'.$created['id']), [...$this->invoicePayload(), 'version' => $created['version'], 'notes' => 'Changed'])->assertOk();
         $this->postJson($this->base('invoices/preview'), $data)->assertConflict();
         $this->postJson($this->base('invoices/'.$created['id'].'/approve'), ['version' => $created['version'], 'confirmed' => true])->assertConflict();

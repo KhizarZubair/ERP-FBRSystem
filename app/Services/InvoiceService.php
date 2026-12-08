@@ -7,14 +7,18 @@ use App\Enums\InvoiceStatus;
 use App\Models\Company;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
+use App\Models\StockMovement;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class InvoiceService
 {
+    private const LOCAL_INVOICE_STOCK_NOTE = 'System-managed stock allocation for locally saved invoice.';
+
     public function __construct(private InvoiceCalculator $calculator) {}
 
     /** @param array<string, mixed> $filters */
@@ -23,7 +27,7 @@ class InvoiceService
         $query = $company->invoices()->with('items')->withExists([
             'fbrSubmissions as has_submission_history',
             'fbrSubmissions as has_submit_history' => fn ($query) => $query->where('operation', 'submit'),
-            'items as has_stock_history' => fn ($query) => $query->whereHas('stockMovements'),
+            'items as has_stock_history' => fn ($query) => $query->whereHas('stockMovements', fn ($movement) => $this->postedStockQuery($movement)),
         ]);
         if (! empty($filters['search'])) {
             $term = '%'.addcslashes($filters['search'], '%_\\').'%';
@@ -52,7 +56,7 @@ class InvoiceService
         return $company->invoices()->with('items')->withExists([
             'fbrSubmissions as has_submission_history',
             'fbrSubmissions as has_submit_history' => fn ($query) => $query->where('operation', 'submit'),
-            'items as has_stock_history' => fn ($query) => $query->whereHas('stockMovements'),
+            'items as has_stock_history' => fn ($query) => $query->whereHas('stockMovements', fn ($movement) => $this->postedStockQuery($movement)),
         ])->whereKey($id)->firstOrFail();
     }
 
@@ -73,7 +77,7 @@ class InvoiceService
     public function guardWrite(Invoice $invoice, string $version): void
     {
         abort_unless(hash_equals($this->version($invoice), $version), 409, 'Invoice changed in another session. Reload before saving.');
-        if (! $this->editable($invoice) || $invoice->items()->whereHas('stockMovements')->exists()) {
+        if (! $this->editable($invoice) || $this->hasPostedStock($invoice)) {
             throw ValidationException::withMessages(['invoice' => 'Only unsubmitted invoices without an FBR submission or posted stock can be changed.']);
         }
     }
@@ -101,10 +105,8 @@ class InvoiceService
                     'seller_business_name' => $seller->name, 'seller_ntn_cnic' => $seller->ntn_cnic,
                     'seller_province' => $seller->province, 'seller_address' => $seller->address];
             }
-            if ($id === null || $invoice->customer_id !== $buyer->id) {
-                $attributes += ['buyer_business_name' => $buyer->name, 'buyer_ntn_cnic' => $buyer->ntn_cnic,
-                    'buyer_registration_type' => $buyer->registration_type, 'buyer_province' => $buyer->province, 'buyer_address' => $buyer->address];
-            }
+            $attributes += ['buyer_business_name' => $buyer->name, 'buyer_ntn_cnic' => $buyer->ntn_cnic,
+                'buyer_registration_type' => $buyer->registration_type, 'buyer_province' => $buyer->province, 'buyer_address' => $buyer->address];
             $statusUpdates = [];
             if ($invoice->status === InvoiceStatus::Approved) {
                 $statusUpdates = [
@@ -121,6 +123,7 @@ class InvoiceService
                 ...($id === null ? ['created_by' => $user->id] : []),
             ])->save();
             if ($id !== null) {
+                $this->deleteLocalStockAllocations($invoice);
                 $invoice->items()->delete();
             }
             $timestamp = now();
@@ -128,6 +131,8 @@ class InvoiceService
                 ...$line, 'invoice_id' => $invoice->id, 'company_id' => $company->id,
                 'created_at' => $timestamp, 'updated_at' => $timestamp,
             ], $lines));
+            $invoice->load('items');
+            $this->createLocalStockAllocations($company, $user, $invoice);
 
             return $invoice->fresh('items');
         }, 3);
@@ -193,7 +198,6 @@ class InvoiceService
             $this->guardWrite($original, $data['version'] ?? '');
         }
         [$buyer, $lines] = $this->prepareLines($company, $data, $original ?? $company->invoices()->make(), false);
-        $sameBuyer = $original !== null && $original->customer_id === $buyer->id;
         $invoice = $company->invoices()->make([
             'customer_id' => $buyer->id, 'number' => $original?->number ?? 'Assigned on save',
             'invoice_type' => 'Sale Invoice', 'invoice_date' => $data['invoice_date'], 'due_date' => $data['due_date'] ?? null,
@@ -204,11 +208,11 @@ class InvoiceService
             'seller_ntn_cnic' => $original !== null ? $original->seller_ntn_cnic : $seller->ntn_cnic,
             'seller_province' => $original !== null ? $original->seller_province : $seller->province,
             'seller_address' => $original !== null ? $original->seller_address : $seller->address,
-            'buyer_business_name' => $sameBuyer ? $original->buyer_business_name : $buyer->name,
-            'buyer_ntn_cnic' => $sameBuyer ? $original->buyer_ntn_cnic : $buyer->ntn_cnic,
-            'buyer_registration_type' => $sameBuyer ? $original->buyer_registration_type : $buyer->registration_type,
-            'buyer_province' => $sameBuyer ? $original->buyer_province : $buyer->province,
-            'buyer_address' => $sameBuyer ? $original->buyer_address : $buyer->address,
+            'buyer_business_name' => $buyer->name,
+            'buyer_ntn_cnic' => $buyer->ntn_cnic,
+            'buyer_registration_type' => $buyer->registration_type,
+            'buyer_province' => $buyer->province,
+            'buyer_address' => $buyer->address,
             ...$this->calculator->totals($lines),
         ]);
         $invoice->setRelation('items', new Collection(array_map(fn (array $line): InvoiceItem => new InvoiceItem($line), $lines)));
@@ -245,7 +249,7 @@ class InvoiceService
                 'Only an approved invoice rejected by FBR validation can be reopened.');
             abort_if($invoice->fbrSubmissions()->where('operation', 'submit')->exists(), 409,
                 'An invoice with an FBR submission attempt cannot be reopened.');
-            abort_if($invoice->items()->whereHas('stockMovements')->exists(), 409,
+            abort_if($this->hasPostedStock($invoice), 409,
                 'An invoice with posted stock cannot be reopened.');
             $latestValidation = $invoice->fbrSubmissions()->where('operation', 'validate')->latest('id')->first();
             abort_unless($latestValidation?->status->value === 'rejected', 422,
@@ -259,7 +263,7 @@ class InvoiceService
 
             return $invoice->fresh('items')->loadExists([
                 'fbrSubmissions as has_submission_history',
-                'items as has_stock_history' => fn ($query) => $query->whereHas('stockMovements'),
+                'items as has_stock_history' => fn ($query) => $query->whereHas('stockMovements', fn ($movement) => $this->postedStockQuery($movement)),
             ]);
         }, 3);
     }
@@ -272,7 +276,7 @@ class InvoiceService
             if ($version !== null) {
                 $this->guardWrite($invoice, $version);
             } else {
-                abort_unless($this->editable($invoice) && ! $invoice->items()->whereHas('stockMovements')->exists(), 422, 'Only unsubmitted invoices without posted stock can be deleted.');
+                abort_unless($this->editable($invoice) && ! $this->hasPostedStock($invoice), 422, 'Only unsubmitted invoices without posted stock can be deleted.');
             }
             if ($invoice->fbrSubmissions()->where('operation', 'submit')->exists() || filled($invoice->fbr_invoice_number) || $invoice->fbr_status === InvoiceFbrStatus::Accepted || $invoice->status === InvoiceStatus::Issued) {
                 throw ValidationException::withMessages(['invoice' => 'An invoice submitted to or accepted by FBR cannot be deleted.']);
@@ -282,8 +286,61 @@ class InvoiceService
                 $validationSubmission->items()->delete();
                 $validationSubmission->delete();
             }
+            $this->deleteLocalStockAllocations($invoice);
             $invoice->items()->delete();
             $invoice->delete();
         }, 3);
+    }
+
+    private function postedStockQuery($query): void
+    {
+        $query->where(function ($query): void {
+            $query->whereNull('notes')->orWhere('notes', '<>', self::LOCAL_INVOICE_STOCK_NOTE);
+        });
+    }
+
+    private function hasPostedStock(Invoice $invoice): bool
+    {
+        return $invoice->items()->whereHas('stockMovements', fn ($query) => $this->postedStockQuery($query))->exists();
+    }
+
+    private function deleteLocalStockAllocations(Invoice $invoice): void
+    {
+        StockMovement::query()
+            ->where('company_id', $invoice->company_id)
+            ->whereIn('invoice_item_id', $invoice->items()->select('id'))
+            ->where('notes', self::LOCAL_INVOICE_STOCK_NOTE)
+            ->delete();
+    }
+
+    private function createLocalStockAllocations(Company $company, User $user, Invoice $invoice): void
+    {
+        $trackedItems = $company->items()->whereIn('id', $invoice->items->pluck('item_id'))
+            ->where('track_stock', true)->pluck('id')->flip();
+        $timestamp = now();
+        $movements = [];
+        foreach ($invoice->items as $line) {
+            if (! $trackedItems->has($line->item_id)) {
+                continue;
+            }
+            $movements[] = [
+                'company_id' => $company->id,
+                'item_id' => $line->item_id,
+                'movement_date' => $invoice->invoice_date,
+                'document_number' => $invoice->number,
+                'movement_type' => 'issue',
+                'quantity' => '-'.$line->quantity,
+                'invoice_item_id' => $line->id,
+                'reversal_of_id' => null,
+                'idempotency_key' => (string) Str::uuid(),
+                'notes' => self::LOCAL_INVOICE_STOCK_NOTE,
+                'created_by' => $user->id,
+                'created_at' => $timestamp,
+                'updated_at' => $timestamp,
+            ];
+        }
+        if ($movements !== []) {
+            StockMovement::query()->insert($movements);
+        }
     }
 }

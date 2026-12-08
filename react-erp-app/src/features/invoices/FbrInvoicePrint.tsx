@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { Button, Card, Notice } from "../../components/ui";
 import type { InvoiceRecord } from "./invoiceApi";
+import { decimal } from "../../lib/format";
 import { money } from "./invoiceApi";
 
 export function FbrInvoicePrint({ invoice }: { invoice: InvoiceRecord }) {
@@ -62,7 +63,7 @@ export function FbrInvoicePrint({ invoice }: { invoice: InvoiceRecord }) {
                                 </div>
                                 <h1>Digital Invoice</h1>
                                 <p>FBR invoice number: <strong>{invoice.fbr_invoice_number}</strong></p>
-                                <p>Local invoice: {invoice.number} · Date: {invoice.invoice_date}</p>
+                                <p>Invoice: {invoice.number} · Date: {invoice.invoice_date}</p>
                             </div>
                             <div style={{ textAlign: "center" }}>
                                 <img src={qrDataUrl} alt="FBR invoice QR code" width={96} height={96} style={{ border: "1px solid #e5e7eb", borderRadius: "4px" }} />
@@ -78,7 +79,7 @@ export function FbrInvoicePrint({ invoice }: { invoice: InvoiceRecord }) {
                             <tbody>{invoice.lines.map((line) => (
                                 <tr key={line.id ?? line.line_number}>
                                     <td>{line.product_description || line.sku}</td><td>{line.hs_code || "—"}</td>
-                                    <td>{line.quantity}</td><td>{money(line.unit_price)}</td>
+                                    <td>{decimal(line.quantity)}</td><td>{money(line.unit_price)}</td>
                                     <td>{money(line.sales_tax_applicable || "0")}</td><td>{money(line.total_values || "0")}</td>
                                 </tr>
                             ))}</tbody>

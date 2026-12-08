@@ -8,7 +8,6 @@ import { invoiceApi, invoiceBase, statusLabel } from "./invoiceApi";
 import type { InvoiceRecord } from "./invoiceApi";
 import { InvoiceSummary } from "./InvoiceSummary";
 import { FbrInvoicePanel } from "./FbrInvoicePanel";
-import { InvoiceConfirmDialog } from "./InvoiceConfirmDialog";
 import { FbrInvoicePrint } from "./FbrInvoicePrint";
 
 export function InvoiceReview({ id }: { id: string }) {
@@ -16,17 +15,15 @@ export function InvoiceReview({ id }: { id: string }) {
     const query = useApiQuery<{ data: InvoiceRecord }>(invoiceBase(company.id) + "/" + id);
     const [confirmDelete, setConfirmDelete] = useState(false); const [busy, setBusy] = useState(false);
     const [error, setError] = useState(""); const lock = useRef(false);
-    const [approvalVersion, setApprovalVersion] = useState(""); const [verifiedVersion, setVerifiedVersion] = useState("");
-    const [modal, setModal] = useState<3 | null>(null);
+    const [approvalVersion, setApprovalVersion] = useState("");
     const invoice = query.data?.data;
     const approved = invoice?.status === "approved";
-    const verified = Boolean(invoice && verifiedVersion === invoice.version);
     async function approve() {
         if (!invoice || lock.current || approvalVersion !== invoice.version) return;
-        lock.current = true; setBusy(true); setError(""); setVerifiedVersion("");
+        lock.current = true; setBusy(true); setError("");
         try {
             await invoiceApi.approve(company.id, invoice.id, invoice.version);
-            setApprovalVersion(""); query.reload(); setModal(3);
+            setApprovalVersion(""); query.reload();
         } catch (failure) { setError(failureMessage(failure)); }
         finally { lock.current = false; setBusy(false); }
     }
@@ -50,13 +47,13 @@ export function InvoiceReview({ id }: { id: string }) {
                 {owner && invoice.editable && <Button variant="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete invoice</Button>}
             </div>} />
         
-        {error && <Notice tone="warning">{error} <RefreshButton variant="quiet" onClick={() => { setApprovalVersion(""); setVerifiedVersion(""); setModal(null); query.reload(); }} label="Reload invoice" /></Notice>}
+        {error && <Notice tone="warning">{error} <RefreshButton variant="quiet" onClick={() => { setApprovalVersion(""); query.reload(); }} label="Reload invoice" /></Notice>}
         <div className="actions section-gap"><Badge>{statusLabel(invoice.status)}</Badge><Badge>{statusLabel(invoice.fbr_status)}</Badge></div>
-        {invoice.approved_at && <p className="reference-note">Locally approved: {new Date(invoice.approved_at).toLocaleString()}</p>}
+        {invoice.approved_at && <p className="reference-note">Approved: {new Date(invoice.approved_at).toLocaleString()}</p>}
         {invoice.fbr_invoice_number && <p>FBR reference: {invoice.fbr_invoice_number}</p>}
         <InvoiceSummary invoice={invoice} />
         <FbrInvoicePrint invoice={invoice} />
-        {owner && invoice.status === "draft" && <Card title="Verification 2 of 4 — Review saved invoice">
+        {owner && invoice.status === "draft" && <Card title="Review saved invoice">
             <p>Check the saved seller, buyer, items and totals. Approval prepares this invoice for FBR verification.</p>
             <label className="invoice-confirmation"><input type="checkbox" checked={approvalVersion === invoice.version} disabled={busy}
                 onChange={event => setApprovalVersion(event.target.checked ? invoice.version : "")} />I confirm the saved invoice is correct and approve it.</label>
@@ -64,14 +61,9 @@ export function InvoiceReview({ id }: { id: string }) {
                 <Button variant="secondary" disabled={busy} onClick={() => navigate(`/invoices/${invoice.id}/edit`)}>Edit draft</Button>
                 <Button variant="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete draft</Button></div>
         </Card>}
-        {owner && approved && <Card title="Approved invoice verification">
-            {invoice.fbr_status === "validation_failed" && <><Notice tone="warning">FBR validation rejected this invoice. You can edit the details to fix errors, or reopen it for correction.</Notice><Button variant="secondary" disabled={busy} onClick={() => { void reopen(); }}>Reopen for correction</Button></>}
-            <div className="actions">
-                <Button variant="secondary" disabled={busy} onClick={() => setModal(3)}>Verification 3 — Are you sure?</Button>
-                {invoice.editable && <Button variant="secondary" disabled={busy} onClick={() => navigate(`/invoices/${invoice.id}/edit`)}>Edit invoice</Button>}
-                {invoice.editable && <Button variant="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete invoice</Button>}
-            </div>
-            {verified && <p>Verification 3 confirmed for this saved invoice version.</p>}
+        {owner && approved && invoice.fbr_status === "validation_failed" && <Card title="FBR validation rejected">
+            <Notice tone="warning">FBR validation rejected this invoice. Reopen it to correct the saved details and approve it again.</Notice>
+            <Button variant="secondary" disabled={busy} onClick={() => { void reopen(); }}>Reopen for correction</Button>
         </Card>}
         {confirmDelete && <Modal title="Delete invoice?" busy={busy} onClose={() => setConfirmDelete(false)}>
             <p>Delete {invoice.number}? This permanently removes this unsubmitted invoice.</p>
@@ -80,10 +72,6 @@ export function InvoiceReview({ id }: { id: string }) {
                 <Button variant="danger" disabled={busy} onClick={() => { void remove(); }}>Confirm delete</Button>
             </div>
         </Modal>}
-        {owner && (approved || !invoice.editable) && <FbrInvoicePanel companyId={company.id} invoice={invoice} verified={verified} onUpdated={() => { setVerifiedVersion(""); query.reload(); }} />}
-        {modal === 3 && approved && <InvoiceConfirmDialog title="Verification 3 of 4 — Are you sure?" confirmationLabel="I am sure the approved invoice details are correct."
-            confirmLabel="Confirm verification 3" onClose={() => setModal(null)} onConfirm={() => { setVerifiedVersion(invoice.version); setModal(null); }}>
-            <p>Verify the approved invoice again before enabling the final upload confirmation.</p><InvoiceSummary invoice={invoice} />
-        </InvoiceConfirmDialog>}
+        {owner && (approved || !invoice.editable) && <FbrInvoicePanel companyId={company.id} invoice={invoice} onUpdated={query.reload} />}
     </>;
 }

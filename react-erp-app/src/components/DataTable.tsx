@@ -15,6 +15,7 @@ export function DataTable<T>({
     empty = "No records match your filters.",
     pageSize = 8,
     pagination,
+    rowClassName,
 }: {
     columns: Column<T>[];
     rows: T[];
@@ -22,6 +23,7 @@ export function DataTable<T>({
     caption: string;
     empty?: string;
     pageSize?: number;
+    rowClassName?: (row: T) => string | undefined;
     pagination?: { page: number; pages: number; total: number; pageSize: number; onPage: (page: number) => void; sort?: { key: string; descending: boolean }; onSort?: (key: string, descending: boolean) => void };
 }) {
     const scrollRegion = useRef<HTMLDivElement>(null);
@@ -121,7 +123,7 @@ export function DataTable<T>({
                     </thead>
                     <tbody>
                         {visible.map((row) => (
-                                <tr key={rowKey(row)}>
+                                <tr key={rowKey(row)} className={rowClassName?.(row)}>
                                     {columns.map((c) => (
                                         <td key={c.key} className={c.key === "actions" ? "table-actions-cell" : undefined}>{c.render(row)}</td>
                                     ))}

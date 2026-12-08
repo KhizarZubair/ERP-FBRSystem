@@ -3,6 +3,7 @@ import { Card } from "../../components/ui";
 import { money } from "./invoiceApi";
 import type { InvoiceRecord } from "./invoiceApi";
 import { InvoiceTotals } from "./InvoiceTotals";
+import { decimal } from "../../lib/format";
 
 export type InvoiceSnapshot = Pick<InvoiceRecord, "number" | "invoice_date" | "due_date" | "scenario_id" | "reference_invoice_no" | "notes" | "currency" |
     "seller_business_name" | "seller_ntn_cnic" | "seller_province" | "seller_address" | "buyer_business_name" | "buyer_ntn_cnic" |
@@ -21,9 +22,9 @@ export function InvoiceSummary({ invoice }: { invoice: InvoiceSnapshot }) {
         <Card title="Invoice items"><DataTable caption="Invoice verification lines" rows={invoice.lines} rowKey={line => String(line.id ?? line.line_number)} pageSize={100} columns={[
             { key: "item", label: "Item", render: line => <>{line.product_description}<div className="cell-subtitle">{line.sku} • HS {line.hs_code || "Not provided"} • {line.sale_type}</div></> },
             { key: "unit", label: "Unit", render: line => line.unit_of_measurement },
-            { key: "quantity", label: "Quantity", render: line => line.quantity },
+            { key: "quantity", label: "Quantity", render: line => decimal(line.quantity) },
             { key: "price", label: "Unit price", render: line => money(line.unit_price) },
-            { key: "rate", label: "Tax rate", render: line => line.tax_rate_percent + "%" },
+            { key: "rate", label: "Tax rate", render: line => decimal(line.tax_rate_percent) + "%" },
             { key: "tax", label: "Sales tax", render: line => money(line.sales_tax_applicable || "0") },
             { key: "total", label: "Total", render: line => money(line.total_values || "0") },
         ]} />

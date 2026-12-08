@@ -212,23 +212,25 @@ class FbrReferenceController extends Controller
                     'data' => [
                         'active' => false,
                         'status' => 'FBR Gateway Offline',
-                        'registration_type' => 'Unregistered',
+                        'registration_type' => 'Unknown',
                         'source' => 'offline_fallback',
                         'is_offline' => true,
-                        'message' => 'FBR verification gateway is currently slow or unreachable. Customer can be saved locally as unverified.',
+                        'message' => 'FBR verification is currently unavailable. The customer record may be saved as unverified and verified later.',
                     ],
                 ]);
             }
+            throw $e;
+        } catch (\Illuminate\Validation\ValidationException $e) {
             throw $e;
         } catch (\Throwable $e) {
             return response()->json([
                 'data' => [
                     'active' => false,
                     'status' => 'FBR Verification Unavailable',
-                    'registration_type' => 'Unregistered',
+                    'registration_type' => 'Unknown',
                     'source' => 'offline_fallback',
                     'is_offline' => true,
-                    'message' => 'Could not contact FBR server. Customer can be saved locally as unverified.',
+                    'message' => 'FBR verification is currently unavailable. The customer record may be saved as unverified and verified later.',
                 ],
             ]);
         }

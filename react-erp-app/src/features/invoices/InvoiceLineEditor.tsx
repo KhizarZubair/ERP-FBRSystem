@@ -6,6 +6,7 @@ import { Button, Input, Badge } from "../../components/ui";
 import type { ItemRecord } from "../items/itemApi";
 import { blankLine, invoiceBase, money, inputDecimal } from "./invoiceApi";
 import type { InvoiceLine } from "./invoiceApi";
+import { decimal } from "../../lib/format";
 
 export function InvoiceLineEditor({ line, index, companyId, invoiceDate, scenarioId, furtherTaxRate = 4, onChange, onRemove, canRemove }: {
     line: InvoiceLine; index: number; companyId: number; invoiceDate: string; scenarioId?: string; furtherTaxRate?: number; onChange: (line: InvoiceLine) => void;
@@ -56,6 +57,10 @@ export function InvoiceLineEditor({ line, index, companyId, invoiceDate, scenari
     const qty = Number(line.quantity) || 0;
     const ratePercent = Number(line.tax_rate_percent) || 0;
     const saleTypeLower = (line.sale_type || "").toLowerCase().trim();
+    const showRetailPrice = isSN008or027 || saleTypeLower.includes("3rd schedule") || saleTypeLower.includes("third schedule");
+    const showFedPayable = isSN017or018 || saleTypeLower.includes("fed in st mode");
+    const showSroReferences = isSroRequired || saleTypeLower.includes("reduced rate") || saleTypeLower.includes("exempt")
+        || saleTypeLower.includes("zero-rate") || saleTypeLower.includes("sro");
     const rateLabel = line.tax_rate_label || "";
     const parsedFixed = rateLabel.match(/(?:rs\.?|rupees)\s*([0-9]+(?:\.[0-9]+)?)/i);
     const isSN017 = scenario === "SN017" || saleTypeLower.includes("goods (fed in st mode)");
@@ -91,7 +96,7 @@ export function InvoiceLineEditor({ line, index, companyId, invoiceDate, scenari
                     value={String(line.item_id || "")}
                     selectedLabel={line.sku ? `${line.sku} — ${line.product_description || "Saved item"}` : ""}
                     path={invoiceBase(companyId) + "/lookups/items?" + new URLSearchParams({ price_date: invoiceDate, price_list: "Standard" })}
-                    describe={item => `${item.sku} · HS ${item.hs_code} · ${item.unit_of_measurement}`}
+                    describe={item => `${item.sku} · HS ${item.hs_code} · ${item.unit_of_measurement} · ${item.track_stock ? `Available ${decimal(item.on_hand)}` : "Stock not tracked"}`}
                     onSelect={item => {
                         const qty = line.quantity && Number(line.quantity) > 0 ? line.quantity : "1";
                         const netVal = Math.max(0, Number(qty) * Number(item.current_unit_price ?? 0));
@@ -155,12 +160,11 @@ export function InvoiceLineEditor({ line, index, companyId, invoiceDate, scenari
                         value={line.further_tax} 
                         onChange={event => update("further_tax", event.target.value)} 
                     />
-                    <small style={{ color: "#0284c7", fontSize: "0.75rem" }}>Standard {furtherTaxRate}% under Sec 3(1A) for unregistered buyers (configured on backend; editable if exempt)</small>
                 </div>
             )}
 
             {/* 3rd Schedule Retail Price: Mandatory for SN008/SN027 */}
-            {isSN008or027 && (
+            {showRetailPrice && (
                 <div>
                     <Input 
                         label="Printed Retail Price *" 
@@ -176,7 +180,7 @@ export function InvoiceLineEditor({ line, index, companyId, invoiceDate, scenari
             )}
 
             {/* FED Payable: Mandatory for SN017/SN018 */}
-            {isSN017or018 && (
+            {showFedPayable && (
                 <div>
                     <Input 
                         label="FED Payable *" 
@@ -192,7 +196,7 @@ export function InvoiceLineEditor({ line, index, companyId, invoiceDate, scenari
             )}
 
             {/* SRO Fields: Mandatory for SN024 / Concessionary / Exempt scenarios */}
-            {isSroRequired && (
+            {showSroReferences && (
                 <>
                     <FbrReferenceSelect
                         label="SRO Schedule Number *"
@@ -223,37 +227,6 @@ export function InvoiceLineEditor({ line, index, companyId, invoiceDate, scenari
                 </>
             )}
 
-            {/* Fallback for unclassified / production / other scenarios */}
-            {!isSN001 && !isSN002 && !isSN008or027 && !isSN017or018 && !isSroRequired && (
-                <>
-                    <Input label="Extra tax" type="number" min="0" step="any" value={line.extra_tax} onChange={event => update("extra_tax", event.target.value)} />
-                    <Input label="Further tax" type="number" min="0" step="any" value={line.further_tax} onChange={event => update("further_tax", event.target.value)} />
-                    <Input label="FED payable" type="number" min="0" step="any" value={line.fed_payable} onChange={event => update("fed_payable", event.target.value)} />
-                    <Input label="Printed retail price" type="number" min="0" step="any" value={line.fixed_notified_value_or_retail_price} onChange={event => update("fixed_notified_value_or_retail_price", event.target.value)} />
-                    <FbrReferenceSelect
-                        label="SRO schedule number"
-                        path={"/api/v1/companies/" + companyId + "/fbr/sro-schedules?rate_id=" + encodeURIComponent(rateId) + "&date=" + encodeURIComponent(invoiceDate) + "&limit=100"}
-                        value={line.sro_schedule_no || ""}
-                        onChange={val => {
-                            update("sro_schedule_no", val);
-                            if (!val) setSroId("");
-                        }}
-                        onSelectRecord={record => setSroId(record?.code || "")}
-                        placeholder="Select FBR SRO Schedule (optional)"
-                        required={false}
-                        skipFetch={!rateId}
-                    />
-                    <FbrReferenceSelect
-                        label="SRO item serial number"
-                        path={"/api/v1/companies/" + companyId + "/fbr/sro-items?sro_id=" + encodeURIComponent(sroId) + "&date=" + encodeURIComponent(invoiceDate) + "&limit=100"}
-                        value={line.sro_item_serial_no || ""}
-                        onChange={val => update("sro_item_serial_no", val)}
-                        placeholder="Select FBR SRO Item Serial (optional)"
-                        required={false}
-                        skipFetch={!sroId}
-                    />
-                </>
-            )}
         </div>
     </section>;
 }

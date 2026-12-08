@@ -9,6 +9,14 @@ import { CustomerForm } from "./CustomerForm";
 import { customerApi } from "./customerApi";
 import type { CustomerPage, CustomerRecord } from "./customerApi";
 
+type BuyerVerificationResult = {
+    active: boolean;
+    status: string;
+    registration_type: string;
+    source: string;
+    is_offline?: boolean;
+};
+
 function CustomerEditor({ companyId, id, canEdit }: { companyId: number; id: string; canEdit: boolean }) {
     const [customer, setCustomer] = useState<CustomerRecord>();
     const [error, setError] = useState("");
@@ -43,30 +51,53 @@ function CustomerDirectory({ companyId, canEdit }: { companyId: number; canEdit:
     const [pendingStatus, setPendingStatus] = useState<CustomerRecord | null>(null);
     const [pendingDelete, setPendingDelete] = useState<CustomerRecord | null>(null);
     const [verifyingId, setVerifyingId] = useState<number | null>(null);
+    const [pendingVerification, setPendingVerification] = useState<{ customer: CustomerRecord; result: BuyerVerificationResult } | null>(null);
     const lock = useRef(false);
 
     async function handleReverify(customer: CustomerRecord) {
-        if (!customer.ntn_cnic) return;
+        const registrationNumber = customer.ntn || customer.cnic || customer.ntn_cnic;
+        if (!registrationNumber) return;
         setVerifyingId(customer.id);
         setError("");
         setMessage("");
         try {
-            const res = await api<{ data: { active: boolean; status: string; registration_type: string; is_offline?: boolean } }>(
-                `/api/v1/companies/${companyId}/fbr/buyer-verification?registration_number=${encodeURIComponent(customer.ntn_cnic)}&date=${new Date().toISOString().slice(0, 10)}`
+            const res = await api<{ data: BuyerVerificationResult }>(
+                `/api/v1/companies/${companyId}/fbr/buyer-verification?registration_number=${encodeURIComponent(registrationNumber)}&date=${new Date().toISOString().slice(0, 10)}`
             );
             if (res.data.is_offline) {
-                setMessage(`FBR gateway is unreachable. Could not update verification status for "${customer.name}".`);
+                setError(`FBR verification is currently unavailable. "${customer.name}" was not changed.`);
+            } else if (!["registered", "unregistered"].includes(res.data.registration_type?.toLowerCase())) {
+                setError(`FBR returned an unrecognized registration type for "${customer.name}". The customer was not changed.`);
             } else {
-                const newType = res.data.active && res.data.registration_type?.toLowerCase() === "registered" ? "Registered" : "Unregistered";
-                await customerApi.save(companyId, { ...customer, registration_type: newType }, customer.id);
-                setMessage(`"${customer.name}" verified with FBR as ${newType}.`);
-                setRevision(v => v + 1);
+                setPendingVerification({ customer, result: res.data });
             }
         } catch (err) {
             setError(err instanceof Error ? err.message : "FBR verification failed.");
         } finally {
             setVerifyingId(null);
         }
+    }
+
+    async function confirmVerificationUpdate() {
+        if (!pendingVerification || lock.current) return;
+        const { customer, result } = pendingVerification;
+        const newType = result.registration_type.toLowerCase() === "registered" ? "Registered" : "Unregistered";
+        const registrationNumber = customer.ntn || customer.cnic || customer.ntn_cnic || "";
+        lock.current = true; setBusy(customer.id); setError(""); setMessage("");
+        try {
+            await customerApi.save(companyId, {
+                ...customer,
+                registration_type: newType,
+                ntn: registrationNumber.length <= 8 ? registrationNumber : customer.ntn,
+                cnic: registrationNumber.length === 13 ? registrationNumber : customer.cnic,
+                ntn_cnic: registrationNumber,
+            }, customer.id);
+            setPendingVerification(null);
+            setMessage(`"${customer.name}" updated to ${newType} after live FBR verification.`);
+            setRevision(value => value + 1);
+        } catch (failure) {
+            setError(failure instanceof ApiError ? failure.message : failure instanceof Error ? failure.message : "Could not update customer.");
+        } finally { lock.current = false; setBusy(null); }
     }
     useEffect(() => {
         const controller = new AbortController();
@@ -102,6 +133,15 @@ function CustomerDirectory({ companyId, canEdit }: { companyId: number; canEdit:
             actions={canEdit ? <Button onClick={() => navigate("/customers/new")}>Add customer</Button> : undefined} />
         {message && <Notice tone="success">{message}</Notice>}
         {error && <Notice tone="warning">{error} <RefreshButton variant="quiet" onClick={() => setRevision(value => value + 1)} label="Try again" /></Notice>}
+        {pendingVerification && <Modal title="Confirm FBR verification result" busy={busy !== null} onClose={() => setPendingVerification(null)}
+            footer={<><Button variant="secondary" disabled={busy !== null} onClick={() => setPendingVerification(null)}>Cancel</Button>
+                <Button disabled={busy !== null} onClick={() => { void confirmVerificationUpdate(); }}>{busy !== null ? "Updating…" : "Confirm update"}</Button></>}>
+            <p><strong>Customer:</strong> {pendingVerification.customer.name}</p>
+            <p><strong>Registration number:</strong> {pendingVerification.customer.ntn || pendingVerification.customer.cnic || pendingVerification.customer.ntn_cnic}</p>
+            <p><strong>Live FBR result:</strong> {pendingVerification.result.registration_type}</p>
+            <p><strong>Taxpayer status:</strong> {pendingVerification.result.status}</p>
+            <Notice tone="info">The customer record will not change until you confirm this update.</Notice>
+        </Modal>}
         {pendingStatus && <Modal title={(pendingStatus.is_active ? "Deactivate" : "Activate") + " customer?"} busy={busy !== null} onClose={() => setPendingStatus(null)} footer={<><Button variant="secondary" disabled={busy !== null} onClick={() => setPendingStatus(null)}>Cancel</Button><Button disabled={busy !== null} onClick={() => { void mutate(pendingStatus); }}>{busy !== null ? "Updating…" : pendingStatus.is_active ? "Confirm deactivate" : "Confirm activate"}</Button></>}>{error && <Notice tone="warning">{error}</Notice>}<p>{pendingStatus.is_active ? "Deactivate" : "Activate"} {pendingStatus.name}?</p></Modal>}
         {pendingDelete && <Modal title="Delete customer?" busy={busy !== null} onClose={() => setPendingDelete(null)}><p>Delete {pendingDelete.name}? Customers with invoices must be deactivated instead.</p>
             <div className="actions"><Button variant="secondary" disabled={busy !== null} onClick={() => setPendingDelete(null)}>Cancel</Button>
@@ -119,7 +159,7 @@ function CustomerDirectory({ companyId, canEdit }: { companyId: number; canEdit:
                 columns={[
                     { key: "name", label: "Customer", sortValue: customer => customer.name, render: customer => <><strong>{customer.name}</strong><div className="cell-subtitle">{customer.code}</div></> },
                     { key: "ntn", label: "NTN / CNIC", render: customer => {
-                        if (customer.registration_type === "Registered") {
+                        if (customer.ntn || (customer.ntn_cnic && customer.ntn_cnic.length <= 8)) {
                             return <div><strong>NTN: {customer.ntn || customer.ntn_cnic || "—"}</strong>{customer.cnic && <div className="cell-subtitle">CNIC: {customer.cnic}</div>}</div>;
                         }
                         return <div><span>CNIC: {customer.cnic || customer.ntn_cnic || "—"}</span></div>;
@@ -133,7 +173,7 @@ function CustomerDirectory({ companyId, canEdit }: { companyId: number; canEdit:
                     { key: "status", label: "Status", render: customer => <Badge tone={customer.is_active ? "success" : "neutral"}>{customer.is_active ? "Active" : "Inactive"}</Badge> },
                     { key: "actions", label: "Actions", render: customer => <div className="actions">
                         <Button variant="quiet" onClick={() => navigate(`/customers/${customer.id}`)}>{canEdit ? "Edit" : "View"}</Button>
-                        {canEdit && customer.registration_type === "Registered" && customer.ntn_cnic && (
+                        {canEdit && (customer.ntn || customer.cnic || customer.ntn_cnic) && (
                             <Button
                                 variant="quiet"
                                 disabled={busy !== null || verifyingId !== null}

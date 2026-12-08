@@ -7,6 +7,7 @@ import { navigate } from "../../lib/navigation";
 import { failureMessage } from "../../lib/useApiQuery";
 import { useAuth } from "../auth/AuthContext";
 import type { CustomerRecord } from "../customers/customerApi";
+import { customerApi } from "../customers/customerApi";
 import { companyApi } from "../company/companyApi";
 import type { CompanyDetails } from "../company/companyApi";
 import { blankLine, draftFrom, invoiceApi, invoiceBase } from "./invoiceApi";
@@ -32,12 +33,22 @@ export function InvoiceForm({ id }: { id?: string }) {
     useEffect(() => {
         let active = true;
         Promise.all([companyApi.get(company.id), id ? api<{ data: InvoiceRecord }>(invoiceBase(company.id) + "/" + id) : Promise.resolve(null)])
-            .then(([profile, record]) => { if (!active) return; setSeller(profile.data); if (record) { setOriginal(record.data); setDraft(draftFrom(record.data)); } })
+            .then(([profile, record]) => {
+                if (!active) return;
+                setSeller(profile.data);
+                if (record) {
+                    setOriginal(record.data);
+                    setDraft(draftFrom(record.data));
+                    customerApi.get(company.id, Number(record.data.customer_id))
+                        .then(response => { if (active) setSelectedBuyer(response.data); })
+                        .catch(() => { /* Preview/save still resolve the current buyer on the backend. */ });
+                }
+            })
             .catch(failure => { if (active) setLoadError(failureMessage(failure)); });
         return () => { active = false; };
     }, [company.id, id, retry]);
     const buyer = selectedBuyer;
-    const savedBuyer = original && String(draft.customer_id) === String(original.customer_id) ? original : undefined;
+    const savedBuyer = original && !selectedBuyer && String(draft.customer_id) === String(original.customer_id) ? original : undefined;
     const sellerName = original ? original.seller_business_name : seller?.name;
     const sellerIdentity = original ? original.seller_ntn_cnic : seller?.ntn_cnic;
     const sellerAddress = original ? original.seller_address : seller?.address;
@@ -64,31 +75,29 @@ export function InvoiceForm({ id }: { id?: string }) {
     if (!seller || (id && !original)) return <p role="status">Loading invoice…</p>;
     if (original && !original.editable) return <Notice tone="warning">This invoice is protected from editing. <Button onClick={() => navigate(`/invoices/${id}/review`)}>Open invoice</Button></Notice>;
     return <>
-        <PageHeader title={id ? "Edit sales invoice" : "Create sales invoice"} description="Save a local draft with customer and item snapshots."
+        <PageHeader title={id ? "Edit sales invoice" : "Create sales invoice"} description="Prepare and review an invoice before FBR validation and submission."
             actions={<Button variant="secondary" onClick={() => navigate("/invoices")}>Back to invoices</Button>} />
         
         {error && <Notice tone="warning">{error}</Notice>}
         {original?.status === "approved" && <Notice tone="info">Note: This invoice was previously approved. Saving changes will update the invoice and reset its status to draft so you can review and approve it again before FBR submission.</Notice>}
-        {savedInvoice && <Modal title="Invoice Saved Successfully" onClose={() => { setSavedInvoice(undefined); navigate(`/invoices/${savedInvoice.id}/review`); }}
+        {savedInvoice && <Modal title="Invoice saved" onClose={() => { setSavedInvoice(undefined); navigate(`/invoices/${savedInvoice.id}/review`); }}
             footer={<div className="actions"><Button variant="secondary" onClick={() => { setSavedInvoice(undefined); navigate("/invoices"); }}>Back to Invoices</Button>
-                <Button onClick={() => { const savedId = savedInvoice.id; setSavedInvoice(undefined); navigate(`/invoices/${savedId}/review`); }}>Review Saved Invoice</Button></div>}>
-            <Notice tone="success">Invoice {savedInvoice.number} has been saved locally in the database. FBR has NOT been called yet.</Notice>
+                <Button onClick={() => { const savedId = savedInvoice.id; setSavedInvoice(undefined); navigate(`/invoices/${savedId}/review`); }}>Review Invoice</Button></div>}>
+            <Notice tone="success"><strong>Invoice saved successfully. It has not yet been submitted to FBR.</strong></Notice>
             <div className="section-gap">
-                <p><strong>Local Reference / Invoice #:</strong> {savedInvoice.number}</p>
-                <p><strong>Database ID:</strong> #{savedInvoice.id}</p>
+                <p><strong>Invoice number:</strong> {savedInvoice.number}</p>
             </div>
-            <p>The invoice is safely stored locally. Review the saved details before proceeding to local approval and FBR validation.</p>
+            <p>Review the invoice details before approval and FBR validation.</p>
         </Modal>}
-        {preview && <InvoiceConfirmDialog title="Review Before Submit" busy={busy}
-            cancelLabel="Cancel" confirmLabel="Save to Local Database"
+        {preview && <InvoiceConfirmDialog title="Review Invoice" busy={busy}
+            cancelLabel="Cancel" confirmLabel="Save Locally"
             onClose={() => { if (!busy) { setPreview(undefined); setError(""); } }} onConfirm={() => { void save(); }}>
-            <Notice tone="info">No invoice has been saved yet. These totals are calculated locally and have not been sent to FBR. Confirming saves this invoice to the local database only; it does NOT contact FBR.</Notice>
             {error && <Notice tone="warning">{error}</Notice>}<InvoiceSummary invoice={preview} />
         </InvoiceConfirmDialog>}
         <form onSubmit={event => { event.preventDefault(); void showPreview(); }}>
             <fieldset className="form-fields" disabled={busy}>
                 <Card title="Invoice details"><div className="form-grid form-grid--three">
-                    <Input label="Local invoice number" readOnly value={original?.number || "Assigned on save"} />
+                    <Input label="Invoice number" readOnly value={original?.number || "Assigned when saved"} />
                     <Input label="Invoice date" required type="date" value={draft.invoice_date} onChange={event => update("invoice_date", event.target.value)} />
                     <Input label="Invoice type" readOnly value="Sale Invoice" />
                     <Select label={`Sandbox scenario${hasCert ? " (DB Certified)" : ""}`} required={seller.fbr_environment === "sandbox"} disabled={seller.fbr_environment !== "sandbox"}
@@ -113,7 +122,7 @@ export function InvoiceForm({ id }: { id?: string }) {
                 </Card>
                 <Card title="Additional details"><Textarea label="Notes (optional)" maxLength={5000} value={draft.notes} onChange={event => update("notes", event.target.value)} />
                     <FormActions><Button variant="secondary" onClick={() => navigate("/invoices")}>Cancel</Button>
-                        <Button type="submit">{busy ? "Checking…" : "Review Before Submit"}</Button></FormActions>
+                        <Button type="submit">{busy ? "Preparing…" : "Review Invoice"}</Button></FormActions>
                 </Card>
             </fieldset>
         </form>

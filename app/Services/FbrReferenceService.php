@@ -22,11 +22,6 @@ class FbrReferenceService
         if ($integration === null || blank($integration->token)) {
             throw ValidationException::withMessages(['buyer_ntn_cnic' => 'Configure the company FBR token before verifying a buyer.']);
         }
-        $key = 'fbr:buyer:v1:'.$company->id.':'.$environment.':'.hash_hmac('sha256', $integration->token, (string) config('app.key')).':'.hash('sha256', $registrationNumber.'|'.$date);
-        $cache = Cache::store(config('fbr.reference_cache_store'));
-        if (is_array($cached = $cache->get($key))) {
-            return [...$cached, 'source' => 'cache'];
-        }
         try {
             $client = Http::withToken($integration->token)->acceptJson()->asJson()->connectTimeout(3)->timeout(12)
                 ->withOptions(['allow_redirects' => false]);
@@ -51,8 +46,6 @@ class FbrReferenceService
                 'status' => $statusText,
                 'registration_type' => $registrationType,
             ];
-            $cache->put($key, $result, (int) config('fbr.reference_fresh_seconds'));
-
             return [...$result, 'source' => 'fbr'];
         } catch (ValidationException $exception) {
             throw $exception;

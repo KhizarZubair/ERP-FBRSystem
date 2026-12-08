@@ -328,6 +328,25 @@ tr:last-child td {
 tbody tr:hover {
     background: var(--color-background);
 }
+.table-row--selected,
+.table-row--selected:hover {
+    background: var(--color-soft);
+    box-shadow: inset 4px 0 0 var(--color-primary);
+}
+.stock-history-filter {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    color: var(--color-muted);
+    font-size: 12px;
+}
+@media (max-width: 700px) {
+    .stock-history-filter {
+        align-items: flex-end;
+        flex-direction: column;
+    }
+}
 .table-sort {
     border: 0;
     background: none;

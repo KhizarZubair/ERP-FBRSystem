@@ -8,7 +8,7 @@ import { invoiceBase, statusLabel } from "./invoiceApi";
 import type { InvoiceRecord } from "./invoiceApi";
 type Attempt = { id: number; environment: string; operation: string; status: string; http_status: number | null; reconciliation_notes?: string | null; error_code: string | null; error: string | null; category?: string | null; guidance: string | null; solution?: string | null; fbr_invoice_number: string | null; lines: { line_number: number; status: string; error_code: string | null; error: string | null; category?: string | null; guidance: string | null; solution?: string | null }[] };
 type Details = { environments: string[]; readiness:{ready:boolean;blockers:string[];scenarios:Record<string,{description:string}>}; history: Attempt[] };
-export function FbrInvoicePanel({ companyId, invoice, verified, onUpdated }: { companyId: number; invoice: InvoiceRecord; verified: boolean; onUpdated: () => void }) {
+export function FbrInvoicePanel({ companyId, invoice, onUpdated }: { companyId: number; invoice: InvoiceRecord; onUpdated: () => void }) {
     const [details, setDetails] = useState<Details>();
     const [environment, setEnvironment] = useState("");
     const [scenario, setScenario] = useState(invoice.scenario_id || "");
@@ -64,10 +64,10 @@ export function FbrInvoicePanel({ companyId, invoice, verified, onUpdated }: { c
                 {environment === "sandbox" && <Select label="Saved sandbox scenario" required options={[{value:"",label:"No scenario saved"},...Object.entries(details.readiness.scenarios).map(([value,item])=>({value,label:`${value} - ${item.description}`}))]} disabled value={scenario} onChange={event => { setScenario(event.target.value); setValidated(""); }} />}
                 {environment === "production" && <Notice tone="warning">Production submits a real fiscal invoice using the saved Production token.</Notice>}
                 {!blocked && <div className="actions section-gap"><Button variant="secondary" disabled={busy || !details.readiness.ready || !environment || (environment === "sandbox" && !scenario)} onClick={() => { void run("validate"); }}>{busy ? "Contacting FBR…" : "Validate with FBR"}</Button>
-                    <Button disabled={busy || !verified || validated !== key} onClick={() => setConfirm(true)}>Submit to FBR</Button></div>}
+                    <Button disabled={busy || validated !== key} onClick={() => setConfirm(true)}>Submit to FBR</Button></div>}
                 {blocked && <Notice tone="warning">{invoice.fbr_status === "unknown" ? "Submission result unknown. Do not resend. Confirm the result with PRAL using the saved attempt history." : "This invoice is already submitted or a submission is in progress."}</Notice>}
             </>}
-            {result && result.status === "accepted" && <Notice tone="success">{result.operation === "validate" ? "FBR validation passed. Complete final verification to submit." : "Invoice successfully submitted to FBR."}{result.fbr_invoice_number ? " — FBR reference: " + result.fbr_invoice_number : ""}</Notice>}
+            {result && result.status === "accepted" && <Notice tone="success">{result.operation === "validate" ? "FBR validation passed. You can now submit this invoice." : "Invoice successfully submitted to FBR."}{result.fbr_invoice_number ? " — FBR reference: " + result.fbr_invoice_number : ""}</Notice>}
             {result && result.status !== "accepted" && (
                 <div className="fbr-error-resolution-card" role="alert">
                     <div className="fbr-error-resolution-header">

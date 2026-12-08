@@ -322,7 +322,7 @@ export const movements = [
 export function money(value: number) {
     return (
         "PKR " +
-        new Intl.NumberFormat("en-PK", { maximumFractionDigits: 2 }).format(
+        new Intl.NumberFormat("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(
             value,
         )
     );

@@ -40,10 +40,10 @@ export function CustomerForm({ companyId, customer }: { companyId: number; custo
     const cnicValue = String(draft.cnic || "").trim();
     const validNtn = /^[0-9]{7,8}$/.test(ntnValue);
 
-    const isVerified = Boolean(
-        (ntnValue && verifiedNumber === ntnValue && verification?.active) ||
-        (customer && customer.registration_type === "Registered" && (customer.ntn === ntnValue || customer.ntn_cnic === ntnValue))
-    );
+    const isVerified = Boolean(ntnValue && verifiedNumber === ntnValue && verification && !verification.is_offline && verification.source === "fbr");
+    const verifiedRegistrationType = verification && ["registered", "unregistered"].includes(verification.registration_type.toLowerCase())
+        ? verification.registration_type.toLowerCase() === "registered" ? "Registered" : "Unregistered"
+        : undefined;
 
     const canSave = !busy;
 
@@ -58,16 +58,16 @@ export function CustomerForm({ companyId, customer }: { companyId: number; custo
             setVerification(result);
             setVerifiedNumber(ntnValue);
             if (result.is_offline) {
-                setMessage("FBR verification gateway is currently slow or unreachable. You can save this customer locally now.");
-            } else if (result.active && result.registration_type?.toLowerCase() === "registered") {
-                setMessage("FBR Taxpayer Verified: Active Registered Taxpayer.");
+                setMessage("FBR verification is currently unavailable. You may save the customer record and verify it before submitting an invoice to FBR.");
+            } else if (["registered", "unregistered"].includes(result.registration_type?.toLowerCase())) {
+                setMessage(`Live FBR result: ${result.registration_type} · ${result.status}. Review the result before applying it.`);
             } else {
                 setMessage("FBR did not confirm this NTN as an active registered taxpayer.");
             }
         } catch (error) {
             setVerifiedNumber("");
             setVerification(undefined);
-            setMessage("FBR verification gateway is currently unreachable. Customer can be saved locally.");
+            setMessage("FBR verification is currently unavailable. You may save the customer record and verify it later.");
         } finally { setVerifying(false); }
     }
 
@@ -87,6 +87,9 @@ export function CustomerForm({ companyId, customer }: { companyId: number; custo
                 newErrors.cnic = ["CNIC must be 13 digits without dashes."];
             }
         } else {
+            if (ntnValue && !/^[0-9]{7,8}$/.test(ntnValue)) {
+                newErrors.ntn = ["Buyer NTN must be 7 or 8 digits if provided."];
+            }
             if (cnicValue && !/^[0-9]{13}$/.test(cnicValue)) {
                 newErrors.cnic = ["Buyer CNIC must be 13 digits without dashes if provided."];
             }
@@ -102,9 +105,9 @@ export function CustomerForm({ companyId, customer }: { companyId: number; custo
             const payload: CustomerDraft = {
                 ...draft,
                 registration_type: draft.registration_type,
-                ntn: isRegistered ? ntnValue : "",
+                ntn: ntnValue,
                 cnic: cnicValue,
-                ntn_cnic: isRegistered ? ntnValue : cnicValue,
+                ntn_cnic: isRegistered ? ntnValue : (cnicValue || ntnValue),
             };
             await customerApi.save(companyId, payload, customer?.id);
             navigate("/customers");
@@ -161,10 +164,8 @@ export function CustomerForm({ companyId, customer }: { companyId: number; custo
                 <Input label="Business / customer name" required maxLength={255} {...field("name")} />
                 <Input label="Customer code" required={!!customer} maxLength={50} pattern={"[A-Za-z0-9_\\-]+"} placeholder="Generated automatically if left blank" {...field("code")} />
 
-                {/* If Registered: Show NTN (Required) */}
-                {isRegistered && (
-                    <div className="field">
-                        <label htmlFor="customer-ntn">Buyer NTN *</label>
+                <div className="field">
+                        <label htmlFor="customer-ntn">Buyer NTN{isRegistered ? " *" : " (Optional)"}</label>
                         <input
                             id="customer-ntn"
                             name="ntn"
@@ -172,24 +173,28 @@ export function CustomerForm({ companyId, customer }: { companyId: number; custo
                             inputMode="numeric"
                             pattern="[0-9]{7,8}"
                             maxLength={8}
-                            required
+                            required={isRegistered}
                             placeholder="7 or 8-digit NTN (e.g. 0711153)"
                             aria-invalid={!!errors.ntn || !!errors.ntn_cnic}
                             onChange={event => change("ntn", event.target.value)}
                         />
                         <small className={errors.ntn || errors.ntn_cnic ? "field-error" : "field-hint"}>
-                            {errors.ntn?.[0] || errors.ntn_cnic?.[0] || "7 or 8 digits without dashes. Required for FBR Registered Buyer invoices."}
+                            {errors.ntn?.[0] || errors.ntn_cnic?.[0] || (isRegistered ? "7 or 8 digits without dashes. Required for registered-buyer invoices." : "Optional 7 or 8-digit NTN without dashes.")}
                         </small>
                         {verification && verifiedNumber === ntnValue && (
                             <div className="customer-verification-status">
                                 <Badge tone={verification.active ? "success" : "warning"}>
-                                    {verification.is_offline ? "FBR Offline (Unverified)" : verification.active ? "Taxpayer Verified: Active" : "Unregistered Buyer"}
+                                    {verification.is_offline ? "Verification unavailable" : "Live FBR result"}
                                 </Badge>
-                                <span>{verification.is_offline ? "Gateway offline" : verification.active ? verification.registration_type : "Registration not active"} · FBR Check</span>
+                                <span>{verification.registration_type} · {verification.status}</span>
                             </div>
                         )}
-                    </div>
-                )}
+                        {isVerified && verifiedRegistrationType && verifiedRegistrationType !== draft.registration_type && (
+                            <Button type="button" variant="secondary" onClick={() => change("registration_type", verifiedRegistrationType)}>
+                                Confirm and apply: {verifiedRegistrationType}
+                            </Button>
+                        )}
+                </div>
 
                 {/* CNIC Field: If Registered, optional. If Unregistered, required and NTN is hidden! */}
                 <div className="field">
@@ -220,11 +225,9 @@ export function CustomerForm({ companyId, customer }: { companyId: number; custo
             </div>
             <FormActions>
                 <Button variant="secondary" onClick={() => navigate("/customers")}>Cancel</Button>
-                {isRegistered && (
-                    <Button type="button" variant="secondary" disabled={!validNtn || verifying || busy || isVerified} onClick={verifyBuyer}>
-                        {verifying ? "Checking FBR…" : isVerified ? "Verified with FBR ✓" : "Verify NTN with FBR"}
-                    </Button>
-                )}
+                <Button type="button" variant="secondary" disabled={!validNtn || verifying || busy} onClick={verifyBuyer}>
+                    {verifying ? "Checking FBR…" : "Verify NTN with FBR"}
+                </Button>
                 <Button type="submit" disabled={!canSave}>{busy ? "Saving…" : customer ? "Update Customer" : "Save Customer"}</Button>
             </FormActions>
         </fieldset>

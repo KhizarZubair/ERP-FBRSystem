@@ -5,6 +5,7 @@ import { Badge, Button, Card, Notice, PageHeader, Select , RefreshButton , Searc
 import { money } from "../../data/demo";
 import { ApiError } from "../../lib/api";
 import { navigate } from "../../lib/navigation";
+import { decimal } from "../../lib/format";
 import { useAuth } from "../auth/AuthContext";
 import { ItemForm } from "./ItemForm";
 import { ItemPrices } from "./ItemPrices";
@@ -42,7 +43,7 @@ function ItemEditor({ companyId, id, canEdit }: { companyId: number; id: string;
                         ["Sale type", <span>{item.sale_type}</span>],
                         ["Tax rate", <span>{item.tax_rate_label}</span>],
                         ["Track stock", <span>{item.track_stock ? "Yes" : "No"}</span>],
-                        ["Reorder level", <span>{item.reorder_level}</span>],
+                        ["Reorder level", <span>{decimal(item.reorder_level)}</span>],
                         ["Notified / retail value", <div>
                             <span>{Number(item.fixed_notified_value_or_retail_price) > 0 ? money(Number(item.fixed_notified_value_or_retail_price)) : "Not set (Standard)"}</span>
                             {Number(item.fixed_notified_value_or_retail_price) > 0 && <span style={{ marginLeft: "0.5rem" }}><Badge tone="success">3rd Schedule (FMCG)</Badge></span>}
@@ -126,7 +127,7 @@ function ItemDirectory({ companyId, canEdit }: { companyId: number; canEdit: boo
                     { key: "hs_code", label: "HS code", sortValue: item => item.hs_code, render: item => item.hs_code },
                     { key: "unit", label: "Unit", render: item => item.unit_of_measurement },
                     { key: "price", label: "Current price excl. tax", sortValue: item => Number(item.current_unit_price || 0), render: item => item.current_unit_price === null || item.current_unit_price === undefined ? "No effective price" : money(Number(item.current_unit_price)) },
-                    { key: "stock", label: "On hand", render: item => item.track_stock ? item.on_hand || "0" : "Not tracked" },
+                    { key: "stock", label: "On hand", render: item => item.track_stock ? decimal(item.on_hand) : "Not tracked" },
                     { key: "status", label: "Status", render: item => <Badge tone={item.is_active ? "success" : "neutral"}>{item.is_active ? "Active" : "Inactive"}</Badge> },
                     { key: "actions", label: "Actions", render: item => <div className="actions"><Button variant="quiet" onClick={() => navigate("/items/" + item.id)}>View / prices</Button>
                         {canEdit && <><Button variant="quiet" disabled={busy} onClick={() => { setError(""); setPendingStatus(item); }}>{item.is_active ? "Deactivate" : "Activate"}</Button>

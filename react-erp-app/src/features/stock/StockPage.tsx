@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { DataTable } from "../../components/DataTable";
 import { Badge, Button, Card, FormActions, Input, Notice, PageHeader, Select, Textarea , RefreshButton , SearchField } from "../../components/ui";
 import { failureMessage, useApiQuery } from "../../lib/useApiQuery";
+import { decimal } from "../../lib/format";
 import { useAuth } from "../auth/AuthContext";
 import { invoiceBase, statusLabel, todayDate } from "../invoices/invoiceApi";
 import type { ItemRecord } from "../items/itemApi";
@@ -21,7 +22,7 @@ export function StockPage() {
     const [selectedItem, setSelectedItem] = useState<ItemRecord>(); const [reverse, setReverse] = useState<StockMovement>();
     const [reason, setReason] = useState(""); const [busy, setBusy] = useState(false); const lock = useRef(false);
     const [error, setError] = useState(""); const [message, setMessage] = useState("");
-    const balances = useApiQuery<StockPageResult<StockBalance>>(stockBase(company.id) + "/balances?" + new URLSearchParams({ search, item_id: itemId, page: String(balancePage), per_page: "15" }), search ? 300 : 0);
+    const balances = useApiQuery<StockPageResult<StockBalance>>(stockBase(company.id) + "/balances?" + new URLSearchParams({ search, page: String(balancePage), per_page: "15" }), search ? 300 : 0);
     const history = useApiQuery<StockPageResult<StockMovement>>(stockBase(company.id) + "/movements?" + new URLSearchParams({ item_id: itemId, from, to, movement_type: type, page: String(historyPage), per_page: "15" }));
     function refresh() { balances.reload(); history.reload(); }
     async function mutate(reversing = false) {
@@ -54,30 +55,34 @@ export function StockPage() {
             <FormActions><Button variant="secondary" onClick={() => setShowForm(false)}>Cancel entry</Button><Button type="submit">{busy ? "Saving…" : "Save stock entry"}</Button></FormActions>
         </Card></fieldset></form>}
         {reverse && <form onSubmit={event => { event.preventDefault(); void mutate(true); }}><Modal title="Reverse stock movement?" busy={busy} onClose={() => setReverse(undefined)}>
-            <p>{reverse.document_number}: {reverse.quantity} {reverse.unit_of_measurement}. A matching opposite entry will be saved.</p>
+            <p>{reverse.document_number}: {decimal(reverse.quantity)} {reverse.unit_of_measurement}. A matching opposite entry will be saved.</p>
             <Textarea label="Reversal reason" required maxLength={5000} disabled={busy} value={reason} onChange={event => setReason(event.target.value)} />
             <FormActions><Button variant="secondary" disabled={busy} onClick={() => setReverse(undefined)}>Cancel reversal</Button><Button type="submit" disabled={busy}>{busy ? "Saving…" : "Confirm reversal"}</Button></FormActions>
         </Modal></form>}
-        <Card title="Current stock" actions={<SearchField label="Search stock balances" maxLength={100} value={search} onChange={event => { setSearch(event.target.value); setBalancePage(1); }} />}><div className="toolbar">
-            
-            {itemId && <div><p>Selected item: {selectedName}</p><Button variant="quiet" onClick={() => { setItemId(""); setSelectedName(""); setBalancePage(1); setHistoryPage(1); }}>Show all items</Button></div>}
-        </div>
+        <Card title="Current stock" actions={<SearchField label="Search stock balances" maxLength={100} value={search} onChange={event => { setSearch(event.target.value); setBalancePage(1); }} />}> 
             {balances.error && <Notice tone="warning">{balances.error} <RefreshButton variant="quiet" onClick={balances.reload} label="Retry balances" /></Notice>}
             {balances.loading ? <p role="status">Loading balances…</p> : <DataTable caption="Current stock balances" rows={balances.data?.data || []} rowKey={row => String(row.id)}
+                rowClassName={row => String(row.id) === itemId ? "table-row--selected" : undefined}
                 pagination={{ page: balances.data?.current_page || balancePage, pages: balances.data?.last_page || 1, total: balances.data?.total || 0, pageSize: 15, onPage: setBalancePage }}
                 columns={[
                     { key: "name", label: "Item", render: row => <>{row.name}<div className="cell-subtitle">{row.sku}</div></> },
-                    { key: "opening", label: "Opening", render: row => row.opening },
-                    { key: "received", label: "Received", render: row => row.received },
-                    { key: "issued", label: "Issued", render: row => row.issued },
-                    { key: "adjusted", label: "Adjustments / reversals", render: row => row.adjusted },
-                    { key: "available", label: "Available", render: row => <Badge tone={Number(row.available) < Number(row.reorder_level) ? "warning" : "success"}>{row.available}{Number(row.available) < Number(row.reorder_level) ? " • Low stock" : ""}</Badge> },
+                    { key: "opening", label: "Opening", render: row => decimal(row.opening) },
+                    { key: "received", label: "Received", render: row => decimal(row.received) },
+                    { key: "issued", label: "Issued", render: row => decimal(row.issued) },
+                    { key: "adjusted", label: "Adjustments / reversals", render: row => decimal(row.adjusted) },
+                    { key: "available", label: "Available", render: row => <Badge tone={Number(row.available) < Number(row.reorder_level) ? "warning" : "success"}>{decimal(row.available)}{Number(row.available) < Number(row.reorder_level) ? " • Low stock" : ""}</Badge> },
                     { key: "unit", label: "Unit", render: row => row.unit_of_measurement },
-                    { key: "actions", label: "Actions", render: row => <Button variant="quiet" onClick={() => { setItemId(String(row.id)); setSelectedName(row.name); setBalancePage(1); setHistoryPage(1); }}>View movements</Button> },
+                    { key: "actions", label: "Actions", render: row => <Button variant={String(row.id) === itemId ? "primary" : "quiet"}
+                        aria-pressed={String(row.id) === itemId}
+                        onClick={() => { setItemId(String(row.id)); setSelectedName(row.name); setHistoryPage(1); }}>
+                        {String(row.id) === itemId ? "Viewing movements" : "View movements"}
+                    </Button> },
                 ]} />}
             
         </Card>
-        <Card title="Movement history"><div className="toolbar">
+        <Card title={itemId ? `Movement history — ${selectedName}` : "Movement history"}
+            actions={itemId ? <div className="stock-history-filter"><span>Filtered by selected item</span><Button variant="secondary" onClick={() => { setItemId(""); setSelectedName(""); setHistoryPage(1); }}>Show all items</Button></div> : undefined}>
+            <div className="toolbar">
             <Input label="From date" type="date" value={from} max={to || undefined} onChange={event => { setFrom(event.target.value); setHistoryPage(1); }} />
             <Input label="To date" type="date" value={to} min={from || undefined} onChange={event => { setTo(event.target.value); setHistoryPage(1); }} />
             <Select label="Movement type" options={[{ value: "", label: "All" }, ...["opening", "receipt", "issue", "adjustment", "reversal"].map(value => ({ value, label: statusLabel(value) }))]} value={type} onChange={event => { setType(event.target.value); setHistoryPage(1); }} />
@@ -89,8 +94,8 @@ export function StockPage() {
                     { key: "date", label: "Date", render: row => row.movement_date }, { key: "document", label: "Document", render: row => row.document_number },
                     { key: "item", label: "Item", render: row => row.item_name },
                     { key: "type", label: "Type", render: row => <>{statusLabel(row.movement_type)}{row.reversed_by_id && <div className="cell-subtitle">Reversed</div>}</> },
-                    { key: "quantity", label: "Movement", render: row => <Badge tone={Number(row.quantity) > 0 ? "success" : "warning"}>{row.quantity}</Badge> },
-                    { key: "balance", label: "Running balance", render: row => row.running_balance },
+                    { key: "quantity", label: "Movement", render: row => <Badge tone={Number(row.quantity) > 0 ? "success" : "warning"}>{decimal(row.quantity)}</Badge> },
+                    { key: "balance", label: "Running balance", render: row => decimal(row.running_balance) },
                     { key: "notes", label: "Notes", render: row => row.notes || "—" },
                     { key: "actions", label: "Actions", render: row => owner && !row.reversed_by_id && !row.reversal_of_id && !row.invoice_item_id
                         ? <Button variant="quiet" disabled={busy} onClick={() => { setReverse(row); setReason(""); setError(""); }}>Reverse</Button> : "—" },

@@ -168,7 +168,7 @@ class FbrReferenceEndpointsTest extends TestCase
         $this->putJson($url.'/'.$id, [...$data, 'hs_code' => '8432.1010'])->assertUnprocessable()->assertJsonValidationErrors('hs_code');
     }
 
-    public function test_rate_sro_and_buyer_reference_apis_are_scoped_normalized_and_cached(): void
+    public function test_rate_and_sro_references_are_cached_but_buyer_verification_is_live(): void
     {
         $user = User::factory()->create()->fresh();
         $company = $this->company($user);
@@ -197,7 +197,7 @@ class FbrReferenceEndpointsTest extends TestCase
         $buyerUrl = $base.'/buyer-verification?registration_number=07887621&date=2026-02-24';
         $this->getJson($buyerUrl)->assertOk()->assertJsonPath('data.active', true)
             ->assertJsonPath('data.registration_type', 'Registered')->assertJsonPath('data.source', 'fbr');
-        $this->getJson($buyerUrl)->assertOk()->assertJsonPath('data.source', 'cache');
+        $this->getJson($buyerUrl)->assertOk()->assertJsonPath('data.source', 'fbr');
         Http::assertSent(fn ($request) => str_ends_with($request->url(), '/statl')
             && $request->method() === 'POST'
             && $request['regno'] === '07887621'
@@ -208,7 +208,7 @@ class FbrReferenceEndpointsTest extends TestCase
 
         $other = User::factory()->create()->fresh();
         $this->actingAs($other)->getJson($buyerUrl)->assertNotFound();
-        Http::assertSentCount(5);
+        Http::assertSentCount(7);
     }
 
     public function test_sro_reference_endpoints_auto_resolve_workspace_province_and_default_date(): void
