@@ -40,7 +40,7 @@ export function InvoiceReview({ id }: { id: string }) {
     if (query.error) return <Notice tone="warning">{query.error} <RefreshButton variant="quiet" onClick={query.reload} label="Try again" /></Notice>;
     if (!invoice) return <p role="status">Loading invoice…</p>;
     return <>
-        <PageHeader title={invoice.number} description="Review, approve, validate and confirm before FBR submission."
+        <PageHeader title={invoice.number} description={invoice.fbr_status === "accepted" ? "Accepted FBR invoice and immutable submission record." : "Review, approve, validate and confirm before FBR submission."}
             actions={<div className="actions">
                 <Button variant="secondary" onClick={() => navigate("/invoices")}>Back to invoices</Button>
                 {owner && invoice.editable && <Button variant="secondary" disabled={busy} onClick={() => navigate(`/invoices/${invoice.id}/edit`)}>Edit invoice</Button>}

@@ -54,11 +54,17 @@ export function FbrInvoicePanel({ companyId, invoice, onUpdated }: { companyId: 
         } catch (failure) { setError(failure instanceof Error ? failure.message : "Could not save verified outcome."); }
         finally { lock.current = false; setBusy(false); }
     }
-    const blocked = ["pending", "unknown"].includes(invoice.fbr_status) || invoice.status === "issued";
-    return <Card title="FBR validation & submission">
-        {error && <Notice tone="warning">{error}</Notice>}
+    const acceptedRecord = invoice.fbr_status === "accepted" && !!invoice.fbr_invoice_number;
+    const blocked = acceptedRecord || ["pending", "unknown"].includes(invoice.fbr_status) || invoice.status === "issued";
+    return <Card title={acceptedRecord ? "FBR submission record" : "FBR validation & submission"}>
+        {error && !acceptedRecord && <Notice tone="warning">{error}</Notice>}
         {!details ? <p role="status">Loading FBR credentials…</p> : <>
-            {!details.environments.length ? <Notice>Add a Sandbox or Production token in Company Details to connect to FBR.</Notice> : <>
+            {acceptedRecord && <>
+                <Notice tone="success">Invoice successfully submitted to FBR {statusLabel(invoice.fbr_environment)}.</Notice>
+                <p className="section-gap"><strong>FBR reference:</strong> {invoice.fbr_invoice_number}</p>
+                <p className="reference-note">This accepted invoice is locked. Validation and submission actions are no longer available.</p>
+            </>}
+            {!acceptedRecord && (!details.environments.length ? <Notice>Add a Sandbox or Production token in Company Details to connect to FBR.</Notice> : <>
                 <p>Destination: {statusLabel(environment)} — selected in Company Details</p>
                 {!details.readiness.ready && <Notice tone="warning">{details.readiness.blockers.join(" ")}</Notice>}
                 {environment === "sandbox" && <Select label="Saved sandbox scenario" required options={[{value:"",label:"No scenario saved"},...Object.entries(details.readiness.scenarios).map(([value,item])=>({value,label:`${value} - ${item.description}`}))]} disabled value={scenario} onChange={event => { setScenario(event.target.value); setValidated(""); }} />}
@@ -66,9 +72,9 @@ export function FbrInvoicePanel({ companyId, invoice, onUpdated }: { companyId: 
                 {!blocked && <div className="actions section-gap"><Button variant="secondary" disabled={busy || !details.readiness.ready || !environment || (environment === "sandbox" && !scenario)} onClick={() => { void run("validate"); }}>{busy ? "Contacting FBR…" : "Validate with FBR"}</Button>
                     <Button disabled={busy || validated !== key} onClick={() => setConfirm(true)}>Submit to FBR</Button></div>}
                 {blocked && <Notice tone="warning">{invoice.fbr_status === "unknown" ? "Submission result unknown. Do not resend. Confirm the result with PRAL using the saved attempt history." : "This invoice is already submitted or a submission is in progress."}</Notice>}
-            </>}
-            {result && result.status === "accepted" && <Notice tone="success">{result.operation === "validate" ? "FBR validation passed. You can now submit this invoice." : "Invoice successfully submitted to FBR."}{result.fbr_invoice_number ? " — FBR reference: " + result.fbr_invoice_number : ""}</Notice>}
-            {result && result.status !== "accepted" && (
+            </>)}
+            {!acceptedRecord && result && result.status === "accepted" && <Notice tone="success">{result.operation === "validate" ? "FBR validation passed. You can now submit this invoice." : "Invoice successfully submitted to FBR."}{result.fbr_invoice_number ? " — FBR reference: " + result.fbr_invoice_number : ""}</Notice>}
+            {!acceptedRecord && result && result.status !== "accepted" && (
                 <div className="fbr-error-resolution-card" role="alert">
                     <div className="fbr-error-resolution-header">
                         <span className="fbr-error-badge">Error {result.error_code || "Rejected"}</span>
@@ -80,7 +86,7 @@ export function FbrInvoicePanel({ companyId, invoice, onUpdated }: { companyId: 
                     {result.solution && <div className="fbr-error-solution"><strong>Actionable Fix:</strong> {result.solution}</div>}
                 </div>
             )}
-            {result?.lines.filter(line => line.error).map(line => (
+            {!acceptedRecord && result?.lines.filter(line => line.error).map(line => (
                 <div className="fbr-error-resolution-card fbr-error-resolution-card--line" key={line.line_number}>
                     <div className="fbr-error-resolution-header">
                         <span className="fbr-error-badge">Line {line.line_number}: Error {line.error_code || "Invalid"}</span>
